@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ordenar alturas — 24 botones (cuartos de tono)</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--btn:#e6eef8;--accent:#94a3b8}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background:linear-gradient(180deg,#071028 0%, #071824 100%);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:24px}
+    .app{width:100%;max-width:1100px}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+    h1{font-size:18px;margin:0;font-weight:600}
+    .controls{display:flex;gap:8px}
+    button.control{background:transparent;border:1px solid rgba(230,238,248,0.08);color:var(--btn);padding:8px 12px;border-radius:8px;cursor:pointer}
+    .board{background:rgba(255,255,255,0.02);border-radius:12px;padding:18px;display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+    .tone{height:64px;border-radius:10px;background:#0b1220;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;border:2px solid rgba(255,255,255,0.02);box-shadow:0 4px 12px rgba(2,6,23,0.6);transition:transform .12s ease, box-shadow .12s ease; touch-action: manipulation;}
+    .tone.dragging{opacity:0.85;transform:scale(1.03);box-shadow:0 10px 30px rgba(0,0,0,0.6)}
+    .placeholder{height:64px;border-radius:10px;border:2px dashed rgba(255,255,255,0.08);background:transparent}
+    .tone .label{opacity:0}
+    .hint{font-size:13px;color:var(--accent);opacity:0.95}
+    footer{margin-top:12px;color:var(--accent);font-size:13px}
+    @media (max-width:720px){.board{grid-template-columns:repeat(4,1fr)}.tone{height:56px}.placeholder{height:56px}}
+  </style>
+</head>
+<body>
+  <main class="app" role="main">
+    <header>
+      <h1>Ordenar alturas — 24 botones (coloreados para seguimiento)</h1>
+      <div class="controls">
+        <button id="shuffle" class="control">Barajar</button>
+        <button id="reset" class="control">Restablecer</button>
+        <button id="playAll" class="control">Reproducir secuencia</button>
+      </div>
+    </header>
+
+    <section class="board" id="board" aria-label="Zona de botones para ordenar" tabindex="0">
+    </section>
+
+    <footer>
+      <div class="hint">Pulsa un botón para escuchar su altura. Arrastra los botones para reordenarlos (soporta ratón y táctil). Los botones tienen colores aleatorios para facilitar seguirlos tras arrastrar. No se muestran etiquetas textuales.</div>
+    </footer>
+  </main>
+
+<script>
+const base = 263;
+const step = 11;
+const N = 24;
+const freqs = Array.from({length:N}, (_,i)=>Math.round(base + step * i));
+const board = document.getElementById('board');
+let audioCtx = null;
+
+function ensureAudio(){
+  if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+// Timbre corregido: onda senoidal suave con envolvente para evitar saturación
+function playTone(freq,duration=0.8){
+  ensureAudio();
+  const osc = audioCtx.createOscillator();
+  const gainNode = audioCtx.createGain();
+  osc.type = 'sine'; // onda pura para suavidad
+  osc.frequency.value = freq;
+  osc.connect(gainNode);
+  gainNode.connect(audioCtx.destination);
+  const now = audioCtx.currentTime;
+  gainNode.gain.setValueAtTime(0, now);
+  gainNode.gain.linearRampToValueAtTime(0.6, now + 0.02); // volumen moderado
+  gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function randomPastel(){
+  const h=Math.floor(Math.random()*360);
+  const s=60+Math.floor(Math.random()*20);
+  const l=70+Math.floor(Math.random()*10);
+  return `hsl(${h} ${s}% ${l}%)`;
+}
+
+function createButton(idx){
+  const btn=document.createElement('button');
+  btn.className='tone';
+  btn.dataset.idx=idx;
+  btn.dataset.freq=freqs[idx];
+  const color=randomPastel();
+  btn.dataset.color=color;
+  btn.style.background=color;
+  btn.addEventListener('click',(e)=>{ e.stopPropagation(); playTone(Number(btn.dataset.freq),0.8); });
+  btn.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();btn.click();}});
+  return btn;
+}
+
+const originalOrder=freqs.map((_,i)=>i);
+function populate(order){
+  board.innerHTML='';
+  order.forEach(i=>board.appendChild(createButton(i)));
+}
+populate(originalOrder);
+
+function shuffleArray(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}}
+
+document.getElementById('shuffle').addEventListener('click',()=>{const indices=Array.from(board.children).map(ch=>Number(ch.dataset.idx));shuffleArray(indices);populate(indices);});
+document.getElementById('reset').addEventListener('click',()=>populate(originalOrder));
+document.getElementById('playAll').addEventListener('click',async()=>{ensureAudio();const buttons=Array.from(board.children);let t=0;for(const b of buttons){const f=Number(b.dataset.freq);setTimeout(()=>playTone(f,0.6),t*700);t++;}});
+
+// Drag & Drop con pointer events
+let draggingEl=null,placeholder=null,offsetX=0,offsetY=0;
+function onPointerDown(e){
+  const target=e.target.closest('.tone');
+  if(!target) return;
+  ensureAudio();
+
+  let moved=false;
+  const startX=e.clientX,startY=e.clientY;
+
+  function onMove(ev){
+    moved=true;
+    startDrag(target,ev);
+    document.removeEventListener('pointermove',onMove);
+    document.removeEventListener('pointerup',onEnd);
+  }
+  function onEnd(ev){
+    document.removeEventListener('pointermove',onMove);
+    document.removeEventListener('pointerup',onEnd);
+    if(!moved){
+      playTone(Number(target.dataset.freq),0.8);
+    }
+  }
+  document.addEventListener('pointermove',onMove);
+  document.addEventListener('pointerup',onEnd);
+}
+
+function startDrag(target,e){
+  draggingEl=target;
+  placeholder=document.createElement('div');
+  placeholder.className='placeholder';
+  placeholder.style.height=`${draggingEl.getBoundingClientRect().height}px`;
+  draggingEl.parentNode.insertBefore(placeholder,draggingEl.nextSibling);
+  const rect=draggingEl.getBoundingClientRect();
+  offsetX=e.clientX-rect.left;offsetY=e.clientY-rect.top;
+  draggingEl.classList.add('dragging');
+  draggingEl.style.position='fixed';draggingEl.style.left=`${rect.left}px`;draggingEl.style.top=`${rect.top}px`;draggingEl.style.width=`${rect.width}px`;draggingEl.style.zIndex=1000;draggingEl.style.pointerEvents='none';
+  document.body.appendChild(draggingEl);
+  draggingEl.setPointerCapture(e.pointerId);
+  document.addEventListener('pointermove',onPointerMove);
+  document.addEventListener('pointerup',onPointerUp);
+}
+
+function onPointerMove(e){
+  if(!draggingEl) return;
+  draggingEl.style.left=`${e.clientX-offsetX}px`;draggingEl.style.top=`${e.clientY-offsetY}px`;
+  draggingEl.style.display='none';
+  const elemBelow=document.elementFromPoint(e.clientX,e.clientY);
+  draggingEl.style.display='';
+  if(!elemBelow) return;
+  const column=elemBelow.closest('.tone,.placeholder');
+  if(column && column!==placeholder && column!==draggingEl){
+    const rect=column.getBoundingClientRect();
+    const middleY=rect.top+rect.height/2;
+    if(e.clientY<middleY){column.parentNode.insertBefore(placeholder,column);}else{column.parentNode.insertBefore(placeholder,column.nextSibling);}
+  }
+}
+
+function onPointerUp(e){
+  if(!draggingEl) return;
+  try{draggingEl.releasePointerCapture(e.pointerId);}catch(err){}
+  document.removeEventListener('pointermove',onPointerMove);
+  document.removeEventListener('pointerup',onPointerUp);
+  placeholder.parentNode.insertBefore(draggingEl,placeholder);
+  draggingEl.classList.remove('dragging');
+  draggingEl.style.position='';draggingEl.style.left='';draggingEl.style.top='';draggingEl.style.width='';draggingEl.style.zIndex='';draggingEl.style.pointerEvents='';
+  placeholder.remove();placeholder=null;draggingEl=null;
+}
+
+board.addEventListener('pointerdown',onPointerDown);
+board.addEventListener('dragstart',e=>e.preventDefault());
+</script>
+</body>
+</html>
